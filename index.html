@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Australian Citizenship Practice Test</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- React and ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        body { background-color: #f8f9fa; padding-top: 20px; }
+        .card { box-shadow: 0 4px 8px rgba(0,0,0,0.1); border: none; border-radius: 12px; }
+        .option-btn { text-align: left; white-space: normal; transition: all 0.2s; border: 1px solid #dee2e6; }
+        .option-btn:hover { background-color: #e9ecef; transform: translateY(-2px); }
+        .option-btn.selected { background-color: #0d6efd; color: white; border-color: #0d6efd; }
+        .result-pass { color: #198754; font-weight: bold; }
+        .result-fail { color: #dc3545; font-weight: bold; }
+        .progress { height: 8px; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+    <div id="root" class="container" style="max-width: 800px;"></div>
+
+    <script type="text/babel">
+        const SECTION_VALUES = "Part 4: Australian values";
+        const SECTIONS = [
+            "Part 1: Australia and its people",
+            "Part 2: Australia's democratic beliefs, rights and liberties",
+            "Part 3: Government and the law in Australia",
+            SECTION_VALUES
+        ];
+
+        function shuffleArray(array) {
+            const newArr = [...array];
+            for (let i = newArr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [newArr[i], newArr[j]] = [newArr[j], newArr[i]];
+            }
+            return newArr;
+        }
+
+        function App() {
+            const [questions, setQuestions] = React.useState([]);
+            const [currentQuestionIndex, setCurrentQuestionIndex] = React.useState(0);
+            const [userAnswers, setUserAnswers] = React.useState({}); 
+            const [testState, setTestState] = React.useState('loading'); // loading, start, quiz, result
+            const [error, setError] = React.useState(null);
+
+            // Hook must be top-level
+            const currentQ = questions[currentQuestionIndex];
+            const optionKeys = React.useMemo(() => {
+                if (!currentQ || !currentQ.options) return [];
+                return shuffleArray(Object.keys(currentQ.options));
+            }, [currentQ]);
+
+            React.useEffect(() => {
+                fetch('questions.jsonl')
+                    .then(r => {
+                        if (!r.ok) throw new Error("Failed to load questions.jsonl");
+                        return r.text();
+                    })
+                    .then(text => {
+                        const lines = text.trim().split('\n');
+                        const data = lines.map(line => {
+                            try {
+                                return JSON.parse(line);
+                            } catch (e) {
+                                return null;
+                            }
+                        }).filter(x => x !== null);
+                        processQuestions(data);
+                    })
+                    .catch(e => {
+                        console.error(e);
+                        setError("Could not load questions.jsonl. If opening locally, ensure you are using a local server (e.g. 'python -m http.server') or a browser that supports local file fetching.");
+                    });
+            }, []);
+
+            const processQuestions = (allQuestions) => {
+                const bySection = {};
+                SECTIONS.forEach(s => bySection[s] = []);
+                
+                allQuestions.forEach(q => {
+                    const sec = SECTIONS.find(s => q.section.includes(s.split(':')[0])); 
+                    if (sec) bySection[sec].push(q);
+                });
+
+                let selected = [];
+                let missingSections = [];
+                SECTIONS.forEach(s => {
+                    if (bySection[s].length < 5) {
+                        missingSections.push(s);
+                    } else {
+                        const shuffled = shuffleArray(bySection[s]);
+                        selected = [...selected, ...shuffled.slice(0, 5)];
+                    }
+                });
+
+                if (missingSections.length > 0) {
+                    setError(`Not enough questions for sections: ${missingSections.join(', ')}`);
+                    return;
+                }
+
+                setQuestions(shuffleArray(selected));
+                setTestState('start');
+            };
+
+            const handleStart = () => {
+                setTestState('quiz');
+                setCurrentQuestionIndex(0);
+                setUserAnswers({});
+            };
+
+            const handleAnswer = (optionKey) => {
+                setUserAnswers(prev => ({
+                    ...prev,
+                    [currentQuestionIndex]: optionKey
+                }));
+            };
+
+            const handleNext = () => {
+                if (currentQuestionIndex < questions.length - 1) {
+                    setCurrentQuestionIndex(prev => prev + 1);
+                } else {
+                    setTestState('result');
+                }
+            };
+
+            const handleBack = () => {
+                if (currentQuestionIndex > 0) {
+                    setCurrentQuestionIndex(prev => prev - 1);
+                }
+            };
+
+            const calculateResults = () => {
+                let totalCorrect = 0;
+                let valuesCorrect = 0;
+                let valuesTotal = 0;
+
+                questions.forEach((q, idx) => {
+                    const isCorrect = userAnswers[idx] === q.answer;
+                    if (isCorrect) totalCorrect++;
+                    
+                    if (q.section === SECTION_VALUES) {
+                        valuesTotal++;
+                        if (isCorrect) valuesCorrect++;
+                    }
+                });
+
+                const overallPass = totalCorrect >= 15; 
+                const valuesPass = valuesTotal > 0 && valuesCorrect === valuesTotal; 
+                
+                const passed = overallPass && valuesPass;
+
+                return { totalCorrect, valuesCorrect, valuesTotal, passed };
+            };
+
+            if (error) return <div className="alert alert-danger mt-5 container">{error}</div>;
+            if (testState === 'loading') return <div className="text-center mt-5"><div className="spinner-border text-primary" role="status"></div><p>Loading Questions...</p></div>;
+
+            if (testState === 'start') {
+                return (
+                    <div className="card text-center p-5 mt-5">
+                        <h1 className="mb-4">Australian Citizenship Practice Test</h1>
+                        <p className="lead">The test consists of 20 questions randomly selected from the official "Our Common Bond" resource.</p>
+                        <ul className="list-unstyled text-muted mb-4">
+                            <li>5 Questions from each of the 4 parts</li>
+                            <li>To pass, you must answer <strong>at least 15</strong> questions correctly overall (75%)...</li>
+                            <li>...AND answer <strong>all 5</strong> "Australian Values" questions correctly.</li>
+                        </ul>
+                        <button className="btn btn-primary btn-lg" onClick={handleStart}>Start Test</button>
+                    </div>
+                );
+            }
+
+            if (testState === 'quiz') {
+                const q = questions[currentQuestionIndex];
+                const selectedKey = userAnswers[currentQuestionIndex];
+                const isLast = currentQuestionIndex === questions.length - 1;
+                const progress = ((currentQuestionIndex + 1) / questions.length) * 100;
+
+                return (
+                    <div className="mt-4">
+                        <div className="progress">
+                            <div className="progress-bar" role="progressbar" style={{width: `${progress}%`}}></div>
+                        </div>
+                        <div className="d-flex justify-content-between mb-2 text-muted">
+                            <span>Question {currentQuestionIndex + 1} of {questions.length}</span>
+                            <span>{q.section}</span>
+                        </div>
+                        <div className="card p-4 mb-3">
+                            <h4 className="mb-4">{q.question}</h4>
+                            <div className="d-grid gap-2">
+                                {optionKeys.map((key) => (
+                                    <button 
+                                        key={key} 
+                                        className={`btn option-btn p-3 ${selectedKey === key ? 'selected' : ''}`}
+                                        onClick={() => handleAnswer(key)}
+                                    >
+                                        {q.options[key]}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="d-flex justify-content-between">
+                            <button 
+                                className="btn btn-secondary"
+                                onClick={handleBack} 
+                                disabled={currentQuestionIndex === 0}
+                            >
+                                Back
+                            </button>
+                            <button 
+                                className="btn btn-primary"
+                                onClick={handleNext}
+                                disabled={!selectedKey}
+                            >
+                                {isLast ? "Finish Test" : "Next Question"}
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (testState === 'result') {
+                const { totalCorrect, valuesCorrect, valuesTotal, passed } = calculateResults();
+                const percentage = (totalCorrect / questions.length) * 100;
+
+                return (
+                    <div className="card text-center p-5 mt-5">
+                        <h1 className={passed ? "result-pass" : "result-fail"}>
+                            {passed ? "Congratulations! You Passed!" : "Test Failed"}
+                        </h1>
+                        <h2 className="display-4 my-3">{percentage}%</h2>
+                        <p className="lead">You scored {totalCorrect} out of {questions.length}.</p>
+                        
+                        <div className="row justify-content-center my-4">
+                            <div className="col-md-6 text-start">
+                                <ul className="list-group">
+                                    <li className="list-group-item d-flex justify-content-between align-items-center">
+                                        Overall Score (min 75%)
+                                        <span className={`badge rounded-pill ${percentage >= 75 ? 'bg-success' : 'bg-danger'}`}>
+                                            {totalCorrect}/20
+                                        </span>
+                                    </li>
+                                    <li className="list-group-item d-flex justify-content-between align-items-center">
+                                        Australian Values (must be 100%)
+                                        <span className={`badge rounded-pill ${valuesCorrect === valuesTotal ? 'bg-success' : 'bg-danger'}`}>
+                                            {valuesCorrect}/{valuesTotal}
+                                        </span>
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+
+                        <div>
+                            <button className="btn btn-outline-primary" onClick={() => window.location.reload()}>Try Again</button>
+                        </div>
+                        
+                        <div className="mt-5 text-start">
+                            <h5>Review Answers:</h5>
+                            {questions.map((q, i) => (
+                                <div key={i} className="mb-3 border-bottom pb-3">
+                                    <div className="fw-bold">Q{i+1}: {q.question}</div>
+                                    <div className={userAnswers[i] === q.answer ? "text-success" : "text-danger"}>
+                                        Your answer: {q.options[userAnswers[i]]} {userAnswers[i] === q.answer ? "✓" : "✗"}
+                                    </div>
+                                    {userAnswers[i] !== q.answer && (
+                                        <div className="text-success">Correct answer: {q.options[q.answer]}</div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                );
+            }
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
